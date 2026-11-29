@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>María Paz & Javier</title>
+  <style>
+    :root { --fondo:#faf7f2; --texto:#3d3a35; --suave:#8a8378; --acento:#7a8f6e; --acento2:#5f7355; --borde:#e6dfd3; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: Georgia, 'Times New Roman', serif; background:var(--fondo); color:var(--texto); }
+    .wrap { max-width:480px; margin:0 auto; padding:40px 22px 60px; text-align:center; }
+    h1 { font-weight:normal; font-size:2rem; margin:0 0 8px; letter-spacing:.5px; }
+    .sub { color:var(--suave); margin:0 0 32px; font-size:1.05rem; line-height:1.4; }
+    .adorno { color:var(--acento); font-size:1.4rem; margin-bottom:12px; }
+    label.nombre { display:block; text-align:left; font-size:.9rem; color:var(--suave); margin-bottom:6px; font-family:system-ui, sans-serif; }
+    input[type=text] { width:100%; padding:14px; font-size:1rem; border:1px solid var(--borde); border-radius:10px; background:#fff; margin-bottom:22px; font-family:system-ui, sans-serif; }
+    .boton { display:block; width:100%; padding:18px; font-size:1.15rem; border:0; border-radius:14px; background:var(--acento); color:#fff; cursor:pointer; font-family:system-ui, sans-serif; }
+    .boton:active { background:var(--acento2); }
+    .boton[disabled] { opacity:.5; }
+    #archivos { display:none; }
+    .estado { margin-top:26px; font-family:system-ui, sans-serif; font-size:.95rem; }
+    .barra { height:8px; background:var(--borde); border-radius:4px; overflow:hidden; margin:12px 0 6px; display:none; }
+    .barra > div { height:100%; width:0; background:var(--acento); transition:width .3s; }
+    ul { list-style:none; padding:0; margin:16px 0 0; text-align:left; font-family:system-ui, sans-serif; font-size:.85rem; }
+    li { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--borde); }
+    li span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ok { color:var(--acento2); } .err { color:#b4523f; } .esp { color:var(--suave); }
+    .gracias { display:none; margin-top:24px; font-size:1.25rem; }
+    .nota { margin-top:34px; color:var(--suave); font-size:.8rem; font-family:system-ui, sans-serif; line-height:1.4; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="adorno">❦</div>
+    <h1>María Paz &amp; Javier</h1>
+    <p class="sub">Comparte con nosotros las fotos que tomaste hoy</p>
+
+    <label class="nombre" for="invitado">Tu nombre (opcional)</label>
+    <input type="text" id="invitado" placeholder="Ej: Tía Carmen" maxlength="60" autocomplete="name">
+
+    <input type="file" id="archivos" accept="image/*,video/*" multiple>
+    <button class="boton" id="elegir">📷 Elegir fotos</button>
+
+    <div class="estado">
+      <div id="resumen"></div>
+      <div class="barra" id="barra"><div></div></div>
+      <ul id="lista"></ul>
+      <div class="gracias" id="gracias">¡Gracias por compartir! 💛<br><small style="font-size:.9rem;color:var(--suave)">Puedes subir más cuando quieras.</small></div>
+    </div>
+
+    <p class="nota">Tus fotos llegan directo a los novios. Nadie más puede verlas.<br>Máximo 35 MB por archivo.</p>
+  </div>
+
+<script>
+  const URL_APP = 'https://script.google.com/macros/s/AKfycbz9qMEK47afkfbr72gFztqPz_Sy46oswOc1YUPlurz3JkXne2sgWLgOuT8-nAk6TiV_FQ/exec';
+  const MAX_BYTES = 35 * 1024 * 1024;
+  const SIMULTANEOS = 2;
+
+  const $ = id => document.getElementById(id);
+  const inputNombre = $('invitado');
+  try { inputNombre.value = localStorage.getItem('invitado') || ''; } catch (e) {}
+  inputNombre.addEventListener('change', () => { try { localStorage.setItem('invitado', inputNombre.value.trim()); } catch (e) {} });
+
+  $('elegir').addEventListener('click', () => $('archivos').click());
+  $('archivos').addEventListener('change', e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) subirTodos(files);
+  });
+
+  function leerBase64(file) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1]);
+      r.onerror = () => rej(new Error('No se pudo leer el archivo'));
+      r.readAsDataURL(file);
+    });
+  }
+
+  // Envío sin cookies: las sesiones de Google del invitado no interfieren.
+  async function enviar(payload) {
+    const r = await fetch(URL_APP, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      credentials: 'omit',
+      redirect: 'follow'
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Error');
+    return j;
+  }
+
+  async function subirTodos(files) {
+    const boton = $('elegir'), lista = $('lista'), barra = $('barra'), relleno = barra.firstElementChild;
+    boton.disabled = true; boton.textContent = 'Subiendo…';
+    $('gracias').style.display = 'none';
+    barra.style.display = 'block'; relleno.style.width = '0';
+
+    const items = files.map(f => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><span class="esp">En espera</span>';
+      li.firstChild.textContent = f.name || 'archivo';
+      lista.prepend(li);
+      return { file: f, estado: li.lastChild };
+    });
+
+    let hechos = 0, ok = 0;
+    const actualizar = () => {
+      relleno.style.width = (hechos / items.length * 100) + '%';
+      $('resumen').textContent = ok + ' de ' + items.length + ' subidas';
+    };
+    actualizar();
+
+    const cola = items.slice();
+    async function trabajador() {
+      while (cola.length) {
+        const it = cola.shift();
+        try {
+          if (it.file.size > MAX_BYTES) throw new Error('Muy grande');
+          it.estado.textContent = 'Subiendo…';
+          const datos = await leerBase64(it.file);
+          await enviar({
+            datos, nombre: it.file.name, tipo: it.file.type || 'image/jpeg',
+            invitado: inputNombre.value.trim()
+          });
+          it.estado.textContent = '✓ Lista'; it.estado.className = 'ok'; ok++;
+        } catch (err) {
+          it.estado.textContent = '✗ ' + (err && err.message ? err.message : 'Error').slice(0, 40);
+          it.estado.className = 'err';
+        }
+        hechos++; actualizar();
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(SIMULTANEOS, items.length) }, trabajador));
+
+    boton.disabled = false; boton.textContent = '📷 Subir más fotos';
+    if (ok) $('gracias').style.display = 'block';
+  }
+</script>
+</body>
+</html>
